@@ -30,9 +30,17 @@ src/lib/\*.test.ts unit tests live beside code
 
 ## Domain rules
 
-- Amounts are integer paise everywhere. Convert only at the form and display edge.
+- Amounts, `amountPaid`, and `minFirstPayment` are non-negative integer paise everywhere. Convert rupees only at form and display boundaries; never use floating-point arithmetic for payment totals.
 
-- Statuses: created | paid | expired | cancelled. Paid/expired links cannot be cancelled.
+- Partial payments are opt-in. When enabled, `minFirstPayment` is required, greater than zero, and no greater than the link amount.
+
+- Derive `amountDue` as `amount - amountPaid`. Derive statuses as active (`amountPaid === 0`), partially_paid (`0 < amountPaid < amount`), paid (`amountPaid >= amount`), or expired. Paid takes precedence over expiry; expiry takes precedence over active/partially_paid once `expires_at` has passed. Preserve cancelled links as cancelled.
+
+- Payments must be positive and no greater than `amountDue`. A non-partial link only accepts its full remaining balance. On a partial link's first payment, enforce `minFirstPayment`, except when the remaining balance is below that minimum; then only the full remaining balance is allowed.
+
+- Keep payment links and `amountPaid` in localStorage. Normalize legacy links (including `created` status and missing partial-payment fields); empty or malformed storage must recover to the mock seed data.
+
+- Active and partially_paid links can record payments and be cancelled. Paid and expired links cannot be cancelled or accept payments.
 
 - Every created link has a unique reference_id (idempotency).
 

@@ -476,6 +476,16 @@ h1 {
   background: #eff2ff;
 }
 
+.status-active {
+  color: #526dc6;
+  background: #eff2ff;
+}
+
+.status-partially_paid {
+  color: #a76b20;
+  background: #fff5e7;
+}
+
 .status-paid {
   color: #318b68;
   background: #eaf7f0;
@@ -489,6 +499,31 @@ h1 {
 .status-cancelled {
   color: #7f8795;
   background: #f0f2f5;
+}
+
+.amount-breakdown {
+  display: flex;
+  gap: 9px;
+  margin-top: 5px;
+  color: #818da1;
+  font-size: 10px;
+  font-weight: 450;
+}
+
+.row-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+
+.row-actions .text-button:first-child {
+  color: #4f67b2;
+}
+
+.row-actions .text-button:first-child:hover:not(:disabled) {
+  color: #2447bd;
+  background: #f0f3ff;
 }
 
 .text-button {
@@ -663,6 +698,53 @@ h1 {
 
 .form-field {
   margin-bottom: 16px;
+}
+
+.partial-payment-option {
+  margin: 0 0 17px;
+  padding: 12px 13px;
+  border: 1px solid #e8ebf2;
+  border-radius: 8px;
+  background: #fafbfe;
+}
+
+.checkbox-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  color: #3e4b63;
+  font-size: 12px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.checkbox-label input {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--brand);
+}
+
+.partial-payment-option .field-help {
+  margin-left: 24px;
+}
+
+.payment-balance {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 18px;
+  padding: 12px 13px;
+  border: 1px solid #e8ebf2;
+  border-radius: 8px;
+  color: #68758a;
+  background: #fafbfe;
+  font-size: 12px;
+}
+
+.payment-balance strong {
+  color: #253149;
+  font-size: 15px;
 }
 
 .form-label {

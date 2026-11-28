@@ -18,13 +18,17 @@ export function parseRupeesToPaise(value: string): number | null {
   return Number(paise)
 }
 
-export function formatPaiseAsInr(paise: number): string {
-  if (!Number.isSafeInteger(paise) || paise < 0) {
+export function formatPaiseAsInr(paise: number | bigint): string {
+  if (
+    (typeof paise === 'number' && (!Number.isSafeInteger(paise) || paise < 0)) ||
+    (typeof paise === 'bigint' && paise < 0n)
+  ) {
     throw new RangeError('Amount must be a non-negative safe integer in paise.')
   }
 
-  const rupees = Math.floor(paise / 100)
-  const remainder = String(paise % 100).padStart(2, '0')
+  const amount = typeof paise === 'bigint' ? paise : BigInt(paise)
+  const rupees = amount / 100n
+  const remainder = String(amount % 100n).padStart(2, '0')
   const groupedRupees = new Intl.NumberFormat('en-IN', {
     maximumFractionDigits: 0,
   }).format(rupees)

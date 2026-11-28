@@ -23,6 +23,7 @@ describe('parseRupeesToPaise', () => {
 describe('formatPaiseAsInr', () => {
   it('formats Indian digit groups and two paise digits', () => {
     expect(formatPaiseAsInr(12345678)).toBe('₹1,23,456.78')
+    expect(formatPaiseAsInr(12345678n)).toBe('₹1,23,456.78')
     expect(formatPaiseAsInr(5)).toBe('₹0.05')
   })
 

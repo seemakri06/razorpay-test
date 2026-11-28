@@ -3,11 +3,13 @@ import {
   cancelPaymentLink,
   createPaymentLink,
   getStatusLabel,
+  recordPayment,
 } from '../../api/paymentLinks'
 import { formatPaiseAsInr } from '../../lib/money'
+import { getAmountDue, isCancellableStatus } from './domain'
 import { CreatePaymentLinkDialog } from './CreatePaymentLinkDialog'
+import { RecordPaymentDialog } from './RecordPaymentDialog'
 import type { PaymentLink, PaymentLinkStatus } from './types'
-import { isCancellableStatus } from './types'
 import { usePaymentLinks } from './usePaymentLinks'
 
 type StatusFilter = 'all' | PaymentLinkStatus
@@ -19,7 +21,8 @@ interface ToastMessage {
 
 const statusOptions: StatusFilter[] = [
   'all',
-  'created',
+  'active',
+  'partially_paid',
   'paid',
   'expired',
   'cancelled',
@@ -81,11 +84,15 @@ function RefreshIcon() {
 function PaymentLinkTable({
   links,
   cancellingId,
+  recordingId,
   onCancel,
+  onRecord,
 }: {
   links: PaymentLink[]
   cancellingId: string | null
+  recordingId: string | null
   onCancel: (link: PaymentLink) => void
+  onRecord: (link: PaymentLink) => void
 }) {
   return (
     <div className="table-scroll">
@@ -93,7 +100,7 @@ function PaymentLinkTable({
         <thead>
           <tr>
             <th scope="col">Payment link</th>
-            <th scope="col">Amount</th>
+            <th scope="col">Amount · Paid · Due</th>
             <th scope="col">Status</th>
             <th scope="col">Created</th>
             <th scope="col">Expires</th>
@@ -110,23 +117,42 @@ function PaymentLinkTable({
                   {link.customer_name || link.customer_email || 'No customer details'}
                 </div>
               </td>
-              <td className="amount-cell">{formatPaiseAsInr(link.amount)}</td>
+              <td className="amount-cell">
+                <div>{formatPaiseAsInr(link.amount)}</div>
+                <div className="amount-breakdown">
+                  <span>Paid {formatPaiseAsInr(link.amountPaid)}</span>
+                  <span>Due {formatPaiseAsInr(getAmountDue(link))}</span>
+                </div>
+              </td>
               <td><StatusBadge status={link.status} /></td>
               <td>{formatDate(link.created_at)}</td>
               <td>{formatDate(link.expires_at)}</td>
               <td className="reference-cell">{link.reference_id}</td>
               <td>
-                {isCancellableStatus(link.status) && (
-                  <button
-                    className="text-button"
-                    type="button"
-                    aria-label={`Cancel ${link.description}`}
-                    disabled={cancellingId === link.id}
-                    onClick={() => onCancel(link)}
-                  >
-                    {cancellingId === link.id ? 'Cancelling…' : 'Cancel'}
-                  </button>
-                )}
+                <div className="row-actions">
+                  {isCancellableStatus(link.status) && (
+                    <>
+                      <button
+                        className="text-button"
+                        type="button"
+                        aria-label={`Record payment for ${link.description}`}
+                        disabled={recordingId === link.id}
+                        onClick={() => onRecord(link)}
+                      >
+                        {recordingId === link.id ? 'Recording…' : 'Record payment'}
+                      </button>
+                      <button
+                        className="text-button"
+                        type="button"
+                        aria-label={`Cancel ${link.description}`}
+                        disabled={cancellingId === link.id || recordingId === link.id}
+                        onClick={() => onCancel(link)}
+                      >
+                        {cancellingId === link.id ? 'Cancelling…' : 'Cancel'}
+                      </button>
+                    </>
+                  )}
+                </div>
               </td>
             </tr>
           ))}
@@ -219,7 +245,9 @@ export function PaymentLinksDashboard() {
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
   const [createDialogOpen, setCreateDialogOpen] = useState(false)
+  const [recordDialogLink, setRecordDialogLink] = useState<PaymentLink | null>(null)
   const [cancellingId, setCancellingId] = useState<string | null>(null)
+  const [recordingId, setRecordingId] = useState<string | null>(null)
   const [toast, setToast] = useState<ToastMessage | null>(null)
 
   const filteredLinks = useMemo(() => {
@@ -244,14 +272,27 @@ export function PaymentLinksDashboard() {
     () => links.filter((link) => link.status === 'paid'),
     [links],
   )
-  const collectedAmount = paidLinks.reduce((total, link) => total + link.amount, 0)
-  const activeCount = links.filter((link) => link.status === 'created').length
+  const collectedAmount = paidLinks.reduce((total, link) => total + BigInt(link.amount), 0n)
+  const activeCount = links.filter((link) => link.status === 'active').length
 
   async function handleCreate(input: Parameters<typeof createPaymentLink>[0]) {
     const created = await createPaymentLink(input)
     upsertLink(created)
     setCreateDialogOpen(false)
     setToast({ message: 'Payment link created successfully.', kind: 'success' })
+  }
+
+  async function handleRecord(link: PaymentLink, amount: number) {
+    setRecordingId(link.id)
+
+    try {
+      const updated = await recordPayment(link.id, amount)
+      upsertLink(updated)
+      setRecordDialogLink(null)
+      setToast({ message: 'Payment recorded successfully.', kind: 'success' })
+    } finally {
+      setRecordingId(null)
+    }
   }
 
   async function handleCancel(link: PaymentLink) {
@@ -423,7 +464,9 @@ export function PaymentLinksDashboard() {
             <PaymentLinkTable
               links={filteredLinks}
               cancellingId={cancellingId}
+              recordingId={recordingId}
               onCancel={(link) => void handleCancel(link)}
+              onRecord={setRecordDialogLink}
             />
           )}
 
@@ -451,6 +494,14 @@ export function PaymentLinksDashboard() {
         <CreatePaymentLinkDialog
           onClose={() => setCreateDialogOpen(false)}
           onCreate={handleCreate}
+        />
+      )}
+
+      {recordDialogLink && (
+        <RecordPaymentDialog
+          paymentLink={recordDialogLink}
+          onClose={() => setRecordDialogLink(null)}
+          onRecord={(amount) => handleRecord(recordDialogLink, amount)}
         />
       )}
 

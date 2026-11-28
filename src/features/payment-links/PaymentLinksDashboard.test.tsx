@@ -21,7 +21,10 @@ const links: PaymentLink[] = [
     reference_id: 'order-pending',
     description: 'Website setup',
     amount: 125050,
-    status: 'created',
+    amountPaid: 0,
+    allowPartialPayments: true,
+    minFirstPayment: 5000,
+    status: 'active',
     customer_name: 'Nina Shah',
     customer_email: 'nina@example.com',
     created_at: '2026-04-10T10:00:00.000Z',
@@ -33,6 +36,9 @@ const links: PaymentLink[] = [
     reference_id: 'order-paid',
     description: 'Annual plan',
     amount: 890000,
+    amountPaid: 890000,
+    allowPartialPayments: false,
+    minFirstPayment: null,
     status: 'paid',
     customer_name: 'Arjun Rao',
     customer_email: 'arjun@example.com',
@@ -59,7 +65,7 @@ describe('PaymentLinksDashboard', () => {
     expect(screen.getByText('Annual plan')).toBeTruthy()
 
     fireEvent.change(screen.getByLabelText('Filter by status'), {
-      target: { value: 'created' },
+      target: { value: 'active' },
     })
 
     expect(screen.getByText('Website setup')).toBeTruthy()
@@ -75,13 +81,19 @@ describe('PaymentLinksDashboard', () => {
     expect(vi.mocked(cancelPaymentLink)).not.toHaveBeenCalled()
   })
 
-  it('only offers cancellation for created links', async () => {
+  it('only offers actions for active links', async () => {
     render(<PaymentLinksDashboard />)
 
     await screen.findByText('Annual plan')
 
     expect(screen.getByRole('button', { name: 'Cancel Website setup' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Cancel Annual plan' })).toBeNull()
+    expect(
+      screen.getByRole('button', { name: 'Record payment for Website setup' }),
+    ).toBeTruthy()
+    expect(
+      screen.queryByRole('button', { name: 'Record payment for Annual plan' }),
+    ).toBeNull()
   })
 
   it('shows a retry action when the list request fails', async () => {

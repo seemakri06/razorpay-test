@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { parseRupeesToPaise } from '../../lib/money'
+import { validatePartialPaymentSettings } from './domain'
 import type { NewPaymentLink } from './types'
 
 interface CreatePaymentLinkDialogProps {
@@ -10,6 +11,8 @@ interface CreatePaymentLinkDialogProps {
 interface FormValues {
   description: string
   amount: string
+  allowPartialPayments: boolean
+  minFirstPayment: string
   customer_name: string
   customer_email: string
 }
@@ -17,12 +20,15 @@ interface FormValues {
 interface FormErrors {
   description?: string
   amount?: string
+  minFirstPayment?: string
   customer_email?: string
 }
 
 const initialForm: FormValues = {
   description: '',
   amount: '',
+  allowPartialPayments: false,
+  minFirstPayment: '',
   customer_name: '',
   customer_email: '',
 }
@@ -30,6 +36,7 @@ const initialForm: FormValues = {
 function validateForm(form: FormValues): FormErrors {
   const errors: FormErrors = {}
   const amount = parseRupeesToPaise(form.amount)
+  const minFirstPayment = parseRupeesToPaise(form.minFirstPayment)
 
   if (!form.description.trim()) {
     errors.description = 'Enter a short description for this payment.'
@@ -39,6 +46,16 @@ function validateForm(form: FormValues): FormErrors {
     errors.amount = 'Enter a valid amount with up to two decimal places.'
   } else if (amount < 100) {
     errors.amount = 'The minimum payment amount is ₹1.00.'
+  }
+
+  const partialPaymentError = validatePartialPaymentSettings(
+    amount,
+    form.allowPartialPayments,
+    minFirstPayment,
+  )
+
+  if (partialPaymentError) {
+    errors.minFirstPayment = partialPaymentError
   }
 
   if (
@@ -84,7 +101,7 @@ export function CreatePaymentLinkDialog({
     }
   }, [])
 
-  function updateForm(field: keyof FormValues, value: string) {
+  function updateForm<Field extends keyof FormValues>(field: Field, value: FormValues[Field]) {
     const updated = { ...form, [field]: value }
     setForm(updated)
 
@@ -107,8 +124,11 @@ export function CreatePaymentLinkDialog({
     }
 
     const amount = parseRupeesToPaise(form.amount)
+    const minFirstPayment = form.allowPartialPayments
+      ? parseRupeesToPaise(form.minFirstPayment)
+      : null
 
-    if (amount === null) {
+    if (amount === null || (form.allowPartialPayments && minFirstPayment === null)) {
       return
     }
 
@@ -120,6 +140,8 @@ export function CreatePaymentLinkDialog({
         reference_id: referenceId.current,
         description: form.description.trim(),
         amount,
+        allowPartialPayments: form.allowPartialPayments,
+        minFirstPayment,
         customer_name: form.customer_name.trim(),
         customer_email: form.customer_email.trim(),
         expires_at: expiresAt.current,
@@ -191,6 +213,51 @@ export function CreatePaymentLinkDialog({
             <p className="field-help" id="amount-help">Enter an amount in rupees (minimum ₹1.00).</p>
           )}
         </div>
+
+        <div className="partial-payment-option">
+          <label className="checkbox-label" htmlFor="allow-partial-payments">
+            <input
+              id="allow-partial-payments"
+              type="checkbox"
+              checked={form.allowPartialPayments}
+              onChange={(event) => updateForm('allowPartialPayments', event.currentTarget.checked)}
+            />
+            <span>Allow partial payments</span>
+          </label>
+          <p className="field-help">Let customers pay the link in multiple payments.</p>
+        </div>
+
+        {form.allowPartialPayments && (
+          <div className="form-field">
+            <label className="form-label" htmlFor="minimum-first-payment">
+              Minimum first payment
+            </label>
+            <div className="amount-input-wrap">
+              <span className="currency-prefix" aria-hidden="true">₹</span>
+              <input
+                className="form-input amount-input"
+                id="minimum-first-payment"
+                type="number"
+                inputMode="decimal"
+                min="0.01"
+                step="0.01"
+                value={form.minFirstPayment}
+                onChange={(event) => updateForm('minFirstPayment', event.currentTarget.value)}
+                placeholder="0.00"
+                aria-invalid={Boolean(errors.minFirstPayment)}
+                aria-describedby={errors.minFirstPayment ? 'minimum-first-payment-error' : undefined}
+              />
+            </div>
+            {errors.minFirstPayment && (
+              <p className="field-error" id="minimum-first-payment-error">
+                {errors.minFirstPayment}
+              </p>
+            )}
+            {!errors.minFirstPayment && (
+              <p className="field-help">Must be greater than ₹0.00 and no more than the link amount.</p>
+            )}
+          </div>
+        )}
 
         <div className="form-field">
           <label className="form-label" htmlFor="customer-name">

@@ -44,8 +44,8 @@ test('creates, filters, and cancels an eligible payment link', async ({ page }) 
   await page.getByRole('searchbox', { name: 'Search payment links' }).fill('Browser acceptance')
   const createdRow = page.getByRole('row').filter({ hasText: 'Browser acceptance order' })
   await expect(createdRow).toContainText('₹1,23,456.78')
-  await page.getByLabel('Filter by status').selectOption('created')
-  await expect(createdRow).toContainText('Created')
+  await page.getByLabel('Filter by status').selectOption('active')
+  await expect(createdRow).toContainText('Active')
 
   page.once('dialog', (confirmation) => confirmation.accept())
   await createdRow.getByRole('button', { name: 'Cancel Browser acceptance order' }).click()
@@ -56,4 +56,43 @@ test('creates, filters, and cancels an eligible payment link', async ({ page }) 
   await expect(
     cancelledRow.getByRole('button', { name: 'Cancel Browser acceptance order' }),
   ).toHaveCount(0)
+})
+
+test('records partial payments and persists balances across reloads', async ({ page }) => {
+  await page.addInitScript(() => {
+    Math.random = () => 0.99
+  })
+  await page.goto('/')
+  await loadPaymentLinks(page)
+
+  await page.getByRole('button', { name: 'Create payment link' }).click()
+  const createDialog = page.getByRole('dialog')
+  await createDialog.getByLabel('Description').fill('Persistent partial order')
+  await createDialog.getByLabel('Amount').fill('2500.00')
+  await createDialog.getByLabel('Allow partial payments').check()
+  await createDialog.getByLabel('Minimum first payment').fill('500.00')
+  await createDialog.getByRole('button', { name: 'Create payment link' }).click()
+  await expect(page.getByRole('status')).toContainText('Payment link created successfully.')
+
+  const partialRow = page.getByRole('row').filter({ hasText: 'Persistent partial order' })
+  await expect(partialRow).toContainText('Active')
+  await partialRow.getByRole('button', { name: 'Record payment for Persistent partial order' }).click()
+
+  const recordDialog = page.getByRole('dialog')
+  await recordDialog.getByLabel('Payment amount').fill('750.25')
+  await recordDialog.getByRole('button', { name: 'Record payment' }).click()
+  await expect(page.getByRole('status')).toContainText('Payment recorded successfully.')
+
+  await page.getByLabel('Filter by status').selectOption('partially_paid')
+  await expect(partialRow).toContainText('Partially paid')
+  await expect(partialRow).toContainText('Paid ₹750.25')
+  await expect(partialRow).toContainText('Due ₹1,749.75')
+
+  await page.reload()
+  await loadPaymentLinks(page)
+  await page.getByLabel('Filter by status').selectOption('partially_paid')
+  const reloadedRow = page.getByRole('row').filter({ hasText: 'Persistent partial order' })
+  await expect(reloadedRow).toContainText('Partially paid')
+  await expect(reloadedRow).toContainText('Paid ₹750.25')
+  await expect(reloadedRow).toContainText('Due ₹1,749.75')
 })

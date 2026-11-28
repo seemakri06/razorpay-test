@@ -1,5 +1,18 @@
-import type { NewPaymentLink, PaymentLink, PaymentLinkStatus } from '../features/payment-links/types'
-import { isCancellableStatus } from '../features/payment-links/types'
+import {
+  derivePaymentLinkStatus,
+  isCancellableStatus,
+  recordPayment as applyPayment,
+  validatePartialPaymentSettings,
+} from '../features/payment-links/domain'
+import type {
+  NewPaymentLink,
+  PaymentLink,
+  PaymentLinkStatus,
+} from '../features/payment-links/types'
+import {
+  persistPaymentLinks,
+  readPaymentLinksFromStorage,
+} from './paymentLinkStorage'
 
 const FAILURE_RATE = 0.05
 const REQUEST_LATENCY_MS = 320
@@ -10,13 +23,16 @@ function daysFromNow(offset: number): string {
   return date.toISOString()
 }
 
-const paymentLinks: PaymentLink[] = [
+const seedPaymentLinks: PaymentLink[] = [
   {
     id: 'plink_1001',
     reference_id: 'order_2026_0142',
     description: 'Website redesign — advance',
     amount: 4500000,
-    status: 'created',
+    amountPaid: 0,
+    allowPartialPayments: true,
+    minFirstPayment: 100000,
+    status: 'active',
     customer_name: 'Aarav Mehta',
     customer_email: 'aarav.mehta@example.com',
     created_at: daysFromNow(-1),
@@ -28,6 +44,9 @@ const paymentLinks: PaymentLink[] = [
     reference_id: 'order_2026_0138',
     description: 'Annual subscription',
     amount: 1250000,
+    amountPaid: 1250000,
+    allowPartialPayments: false,
+    minFirstPayment: null,
     status: 'paid',
     customer_name: 'Mira Shah',
     customer_email: 'mira.shah@example.com',
@@ -40,7 +59,10 @@ const paymentLinks: PaymentLink[] = [
     reference_id: 'order_2026_0134',
     description: 'Consulting — discovery session',
     amount: 850000,
-    status: 'created',
+    amountPaid: 0,
+    allowPartialPayments: false,
+    minFirstPayment: null,
+    status: 'active',
     customer_name: 'Ishaan Rao',
     customer_email: 'ishaan.rao@example.com',
     created_at: daysFromNow(-3),
@@ -52,6 +74,9 @@ const paymentLinks: PaymentLink[] = [
     reference_id: 'order_2026_0129',
     description: 'Brand identity package',
     amount: 2750000,
+    amountPaid: 0,
+    allowPartialPayments: false,
+    minFirstPayment: null,
     status: 'expired',
     customer_name: 'Ananya Iyer',
     customer_email: 'ananya.iyer@example.com',
@@ -64,6 +89,9 @@ const paymentLinks: PaymentLink[] = [
     reference_id: 'order_2026_0126',
     description: 'Product photography',
     amount: 1800000,
+    amountPaid: 1800000,
+    allowPartialPayments: false,
+    minFirstPayment: null,
     status: 'paid',
     customer_name: 'Kabir Khanna',
     customer_email: 'kabir.khanna@example.com',
@@ -76,6 +104,9 @@ const paymentLinks: PaymentLink[] = [
     reference_id: 'order_2026_0121',
     description: 'Social media retainer',
     amount: 3200000,
+    amountPaid: 0,
+    allowPartialPayments: false,
+    minFirstPayment: null,
     status: 'cancelled',
     customer_name: 'Diya Nair',
     customer_email: 'diya.nair@example.com',
@@ -84,6 +115,8 @@ const paymentLinks: PaymentLink[] = [
     short_url: 'https://rzp.io/i/demo1006',
   },
 ]
+
+let paymentLinks: PaymentLink[] | null = null
 
 async function request<T>(operation: () => T): Promise<T> {
   await new Promise((resolve) => setTimeout(resolve, REQUEST_LATENCY_MS))
@@ -95,8 +128,40 @@ async function request<T>(operation: () => T): Promise<T> {
   return operation()
 }
 
+function getPaymentLinks(): PaymentLink[] {
+  if (paymentLinks !== null) {
+    return paymentLinks
+  }
+
+  try {
+    paymentLinks = readPaymentLinksFromStorage(window.localStorage, seedPaymentLinks)
+  } catch (error) {
+    console.warn('Payment link storage is unavailable; using demo seed data.', error)
+    paymentLinks = seedPaymentLinks.map((link) => ({ ...link }))
+  }
+
+  return paymentLinks
+}
+
+function savePaymentLinks(updatedLinks: PaymentLink[]): void {
+  try {
+    persistPaymentLinks(window.localStorage, updatedLinks)
+  } catch (error) {
+    throw error instanceof Error
+      ? error
+      : new Error('Payment links could not be saved to local storage.')
+  }
+}
+
 export function listPaymentLinks(): Promise<PaymentLink[]> {
-  return request(() => paymentLinks.map((link) => ({ ...link })))
+  return request(() => {
+    const refreshed = getPaymentLinks().map((link) => ({
+      ...link,
+      status: derivePaymentLinkStatus(link),
+    }))
+    paymentLinks = refreshed
+    return refreshed.map((link) => ({ ...link }))
+  })
 }
 
 export function createPaymentLink(input: NewPaymentLink): Promise<PaymentLink> {
@@ -109,15 +174,34 @@ export function createPaymentLink(input: NewPaymentLink): Promise<PaymentLink> {
       throw new Error('Amount must be a positive integer in paise.')
     }
 
-    const existing = paymentLinks.find((link) => link.reference_id === input.reference_id)
+    const partialPaymentError = validatePartialPaymentSettings(
+      input.amount,
+      input.allowPartialPayments,
+      input.minFirstPayment,
+    )
+
+    if (partialPaymentError) {
+      throw new Error(partialPaymentError)
+    }
+
+    const normalizedInput: NewPaymentLink = {
+      ...input,
+      minFirstPayment: input.allowPartialPayments ? input.minFirstPayment : null,
+    }
+
+    const existing = getPaymentLinks().find(
+      (link) => link.reference_id === input.reference_id,
+    )
 
     if (existing) {
       const isSameRequest =
-        existing.description === input.description &&
-        existing.amount === input.amount &&
-        existing.customer_name === input.customer_name &&
-        existing.customer_email === input.customer_email &&
-        existing.expires_at === input.expires_at
+        existing.description === normalizedInput.description &&
+        existing.amount === normalizedInput.amount &&
+        existing.customer_name === normalizedInput.customer_name &&
+        existing.customer_email === normalizedInput.customer_email &&
+        existing.expires_at === normalizedInput.expires_at &&
+        existing.allowPartialPayments === normalizedInput.allowPartialPayments &&
+        existing.minFirstPayment === normalizedInput.minFirstPayment
 
       if (!isSameRequest) {
         throw new Error('This reference ID has already been used for a different payment link.')
@@ -128,38 +212,79 @@ export function createPaymentLink(input: NewPaymentLink): Promise<PaymentLink> {
 
     const shortId = crypto.randomUUID().replaceAll('-', '').slice(0, 10)
     const created: PaymentLink = {
-      ...input,
+      ...normalizedInput,
       id: `plink_${crypto.randomUUID().replaceAll('-', '').slice(0, 12)}`,
-      status: 'created',
+      amountPaid: 0,
+      status: 'active',
       created_at: new Date().toISOString(),
       short_url: `https://rzp.io/i/${shortId}`,
     }
+    const updatedLinks = [created, ...getPaymentLinks()]
 
-    paymentLinks.unshift(created)
+    savePaymentLinks(updatedLinks)
+    paymentLinks = updatedLinks
     return { ...created }
   })
 }
 
 export function cancelPaymentLink(id: string): Promise<PaymentLink> {
   return request(() => {
-    const index = paymentLinks.findIndex((link) => link.id === id)
+    const currentLinks = getPaymentLinks()
+    const index = currentLinks.findIndex((link) => link.id === id)
 
     if (index === -1) {
       throw new Error('Payment link was not found.')
     }
 
-    const paymentLink = paymentLinks[index]
-
-    if (!isCancellableStatus(paymentLink.status)) {
-      throw new Error(`A ${paymentLink.status} payment link cannot be cancelled.`)
+    const current = {
+      ...currentLinks[index],
+      status: derivePaymentLinkStatus(currentLinks[index]),
     }
 
-    const cancelled: PaymentLink = { ...paymentLink, status: 'cancelled' }
-    paymentLinks[index] = cancelled
+    if (!isCancellableStatus(current.status)) {
+      throw new Error(
+        `Payment link with status ${current.status.replace('_', ' ')} cannot be cancelled.`,
+      )
+    }
+
+    const cancelled: PaymentLink = { ...current, status: 'cancelled' }
+    const updatedLinks = currentLinks.map((link) => (link.id === id ? cancelled : link))
+
+    savePaymentLinks(updatedLinks)
+    paymentLinks = updatedLinks
     return { ...cancelled }
   })
 }
 
+export function recordPayment(id: string, amount: number): Promise<PaymentLink> {
+  return request(() => {
+    const currentLinks = getPaymentLinks()
+    const current = currentLinks.find((link) => link.id === id)
+
+    if (!current) {
+      throw new Error('Payment link was not found.')
+    }
+
+    const updated = applyPayment(
+      { ...current, status: derivePaymentLinkStatus(current) },
+      amount,
+    )
+    const updatedLinks = currentLinks.map((link) => (link.id === id ? updated : link))
+
+    savePaymentLinks(updatedLinks)
+    paymentLinks = updatedLinks
+    return { ...updated }
+  })
+}
+
+const statusLabels: Record<PaymentLinkStatus, string> = {
+  active: 'Active',
+  partially_paid: 'Partially paid',
+  paid: 'Paid',
+  expired: 'Expired',
+  cancelled: 'Cancelled',
+}
+
 export function getStatusLabel(status: PaymentLinkStatus): string {
-  return status.charAt(0).toUpperCase() + status.slice(1)
+  return statusLabels[status]
 }
